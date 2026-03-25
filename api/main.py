@@ -1,15 +1,27 @@
 """FastAPI application for Agent-Aware Reranker API."""
 from __future__ import annotations
 
+import asyncio
 import time
 from contextlib import asynccontextmanager
 
 from fastapi import Depends, FastAPI
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import RedirectResponse
 
-from api.dependencies import get_reranker
-from api.models import Passage, RerankRequest, RerankResponse
+from api.dependencies import get_decomposer, get_reranker, get_reasoner
+from api.models import (
+    DecomposeRequest,
+    DecomposeResponse,
+    Passage,
+    ReasonRequest,
+    ReasonResponse,
+    RerankRequest,
+    RerankResponse,
+)
+from src.query_decomposer import QueryDecomposer
 from src.reranker import NeuralReranker
+from src.reasoner import LLMReasoner
 from src.utils import ScoredPassage
 
 
@@ -36,6 +48,51 @@ app.add_middleware(
     allow_methods=["*"],
     allow_headers=["*"],
 )
+
+
+@app.get("/")
+async def root():
+    """Redirect browser root to Swagger UI."""
+    return RedirectResponse(url="/docs")
+
+
+@app.post("/decompose", response_model=DecomposeResponse)
+async def decompose_query(
+    request: DecomposeRequest,
+    decomposer: QueryDecomposer = Depends(get_decomposer),
+):
+    """Decompose a multi-hop question into sub-queries (OpenAI when enabled in config)."""
+    start = time.perf_counter()
+    sub_queries = await asyncio.to_thread(decomposer.decompose, request.query)
+    latency_ms = (time.perf_counter() - start) * 1000
+    return DecomposeResponse(sub_queries=sub_queries, latency_ms=latency_ms)
+
+
+@app.post("/reason", response_model=ReasonResponse)
+async def reason_over_passages(
+    request: ReasonRequest,
+    reasoner: LLMReasoner = Depends(get_reasoner),
+):
+    """Generate an answer from context passages using the configured reasoner LLM."""
+    start = time.perf_counter()
+    passages = [
+        ScoredPassage(
+            doc_id=p.doc_id,
+            text=p.text,
+            title=p.title,
+            score=p.score,
+        )
+        for p in request.passages
+    ]
+    answer, prompt_tokens = await asyncio.to_thread(
+        reasoner.reason, request.question, passages
+    )
+    latency_ms = (time.perf_counter() - start) * 1000
+    return ReasonResponse(
+        answer=answer,
+        reasoner_prompt_tokens=prompt_tokens,
+        latency_ms=latency_ms,
+    )
 
 
 @app.post("/rerank", response_model=RerankResponse)

@@ -1,7 +1,17 @@
-"""Tests for FastAPI reranker endpoint."""
+"""Tests for FastAPI endpoints.
+
+LLM routes (/decompose, /reason) use dependency overrides — no OPENAI_API_KEY.
+/rerank uses the local neural reranker only.
+"""
+from unittest.mock import MagicMock
+
+import pytest
 from fastapi.testclient import TestClient
 
+from api.dependencies import get_decomposer, get_reasoner
 from api.main import app
+
+pytestmark = pytest.mark.no_openai
 
 client = TestClient(app)
 
@@ -11,6 +21,55 @@ def test_health_check():
     response = client.get("/health")
     assert response.status_code == 200
     assert response.json() == {"status": "ok"}
+
+
+def test_root_redirects_to_docs():
+    """GET / should redirect to Swagger UI."""
+    response = client.get("/", follow_redirects=False)
+    assert response.status_code in (302, 307)
+    assert response.headers.get("location") == "/docs"
+
+
+def test_decompose_endpoint_mocked():
+    """Test /decompose with stubbed decomposer (no OpenAI)."""
+    stub = MagicMock()
+    stub.decompose.return_value = ["sub q1", "sub q2"]
+
+    app.dependency_overrides[get_decomposer] = lambda: stub
+    try:
+        response = client.post("/decompose", json={"query": "full question?"})
+        assert response.status_code == 200
+        data = response.json()
+        assert data["sub_queries"] == ["sub q1", "sub q2"]
+        assert data["latency_ms"] >= 0
+        stub.decompose.assert_called_once_with("full question?")
+    finally:
+        app.dependency_overrides.pop(get_decomposer, None)
+
+
+def test_reason_endpoint_mocked():
+    """Test /reason with stubbed reasoner (no OpenAI)."""
+    stub = MagicMock()
+    stub.reason.return_value = ("Paris", 150)
+
+    app.dependency_overrides[get_reasoner] = lambda: stub
+    try:
+        response = client.post(
+            "/reason",
+            json={
+                "question": "Capital of France?",
+                "passages": [
+                    {"doc_id": "1", "text": "Paris is the capital.", "title": "France"},
+                ],
+            },
+        )
+        assert response.status_code == 200
+        data = response.json()
+        assert data["answer"] == "Paris"
+        assert data["reasoner_prompt_tokens"] == 150
+        assert data["latency_ms"] >= 0
+    finally:
+        app.dependency_overrides.pop(get_reasoner, None)
 
 
 def test_rerank_endpoint():

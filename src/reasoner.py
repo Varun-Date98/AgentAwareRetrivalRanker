@@ -56,7 +56,8 @@ class LLMReasoner:
         """Return (answer, token_count) where token_count is prompt tokens sent."""
         context = _format_context(passages)
         user_msg = f"Context:\n{context}\n\nQuestion: {query}"
-        token_count = count_tokens(SYSTEM_PROMPT.format(context=context, question=query), self.model)
+        # Approximate prompt tokens for the two chat messages (not identical to OpenAI chat template overhead).
+        token_count = count_tokens(SYSTEM_PROMPT, self.model) + count_tokens(user_msg, self.model)
 
         if log_context:
             logger = logging.getLogger("benchmarks")

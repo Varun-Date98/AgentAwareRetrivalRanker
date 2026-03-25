@@ -53,7 +53,19 @@ uvicorn api.main:app --reload --host 0.0.0.0 --port 8000
 uvicorn api.main:app --host 0.0.0.0 --port 8000 --workers 4
 ```
 
-### 6. API Example Usage
+### 6. API endpoints
+
+| Endpoint | OpenAI | Description |
+|----------|--------|-------------|
+| `GET /` | No | Redirects to Swagger UI at `/docs`. |
+| `GET /health` | No | Health check. |
+| `POST /rerank` | No | Neural reranking of passages for a question. |
+| `POST /decompose` | Yes (when `pipeline.use_decomposer` is true in config) | Split a question into sub-queries for multi-hop retrieval. |
+| `POST /reason` | Yes | Answer a question using provided context passages. |
+
+Set `OPENAI_API_KEY` in the environment for `/decompose` (when enabled) and `/reason`.
+
+### 7. API example usage (`/rerank`)
 
 ```bash
 curl -X POST "http://localhost:8000/rerank" \
@@ -86,6 +98,39 @@ curl -X POST "http://localhost:8000/rerank" \
     }
   ],
   "latency_ms": 45.2
+}
+```
+
+### 8. API examples (`/decompose` and `/reason`)
+
+**Decompose** (requires OpenAI if `use_decomposer: true` in `config/default.yaml`):
+
+```bash
+curl -X POST "http://localhost:8000/decompose" \
+  -H "Content-Type: application/json" \
+  -d '{"query": "When was the director of film X born?"}'
+```
+
+**Reason** (requires OpenAI; same passage shape as `/rerank`):
+
+```bash
+curl -X POST "http://localhost:8000/reason" \
+  -H "Content-Type: application/json" \
+  -d '{
+    "question": "What is the capital of France?",
+    "passages": [
+      {"doc_id": "1", "text": "Paris is the capital of France.", "title": "France"}
+    ]
+  }'
+```
+
+**Example `/reason` response:**
+
+```json
+{
+  "answer": "Paris",
+  "reasoner_prompt_tokens": 842,
+  "latency_ms": 1200.5
 }
 ```
 
@@ -127,8 +172,10 @@ The reranker adds **+7.4pp to Recall@5** and **+11.7% to MRR**, demonstrating st
 ```
 config/default.yaml        — single source of truth for all settings
 src/                       — core pipeline components
+api/                       — FastAPI app (/rerank, /decompose, /reason, /health)
 training/                  — data prep, reranker training, reranker eval
 benchmarks/                — end-to-end benchmark harness
+tests/                     — API and pipeline tests
 data/                      — auto-downloaded HotpotQA data
 checkpoints/               — saved model weights
 ```

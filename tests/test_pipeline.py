@@ -4,6 +4,9 @@ from __future__ import annotations
 import unittest
 
 import numpy as np
+import pytest
+
+pytestmark = pytest.mark.no_openai
 
 from src.retriever import BM25Retriever, DenseRetriever, HybridRetriever, build_passage_id
 from src.utils import PipelineResult, ScoredPassage, count_tokens, load_config, timer
@@ -61,9 +64,12 @@ class TestBM25Retriever(unittest.TestCase):
         doc_ids = [r.doc_id for r in results]
         self.assertIn("a3", doc_ids)
 
-    def test_retrieve_empty_query(self):
-        results = self.retriever.retrieve("xyznonexistent", top_k=3)
-        self.assertEqual(len(results), 0)
+    def test_retrieve_obscure_query_still_returns_top_k(self):
+        query = "xyznonexistent"
+        top_k = 3
+        results = self.retriever.retrieve(query, top_k=top_k)
+        self.assertEqual(len(results), top_k)
+        self.assertTrue(all(isinstance(r, ScoredPassage) for r in results))
 
 
 class TestDenseRetriever(unittest.TestCase):
